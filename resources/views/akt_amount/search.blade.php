@@ -120,7 +120,7 @@
                                             <td>{{ optional($app->test_program)->application->prepared->name }} - {{ optional($app->test_program)->application->prepared->kod }}</td>
                                             <td>{{ optional($app->test_program)->application->crops->name->name }}</td>
                                             <td @if(! $app->akt_amount_sum_amount) class="text-danger" @endif>{{ $app->akt_amount_sum_amount ? $app->akt_amount_sum_amount - $app->toy_count * $app->tara : 0 }} kg</td>
-                                            <td class="text-center">{{ $app->tara }}<br><a href="{!! url('/dalolatnoma/tara_edit/'.$app->id) !!}"><button type="button" class="btn btn-round btn-success">{{ trans('app.Edit')}}</button></a>
+                                            <td class="text-center">{{ $app->tara }}<br>@if($app->isEditableBy(auth()->user())) <a href="{!! url('/dalolatnoma/tara_edit/'.$app->id) !!}"><button type="button" class="btn btn-round btn-success">{{ trans('app.Edit')}}</button></a> @endif
                                             </td>
                                             <td>
                                                 <a href="{!! url('/akt_amount/view', $app) !!}"><button type="button" class="btn btn-round btn-info">{{ trans('app.View')}}</button></a>

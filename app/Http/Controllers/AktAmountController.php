@@ -39,6 +39,8 @@ class AktAmountController extends Controller
                     'test_program.application.organization',
                     'test_program.application.organization.area.region',
                     'test_program.application.prepared',
+                    'test_program.application.sifat_sertificate',
+                    'result.certificate',
                 ],
                 compact('names', 'states', 'years'),
                 'akt_amount.search',

@@ -38,7 +38,8 @@ class DalolatnomaController extends Controller
                 Application::class,
                 [
                     'crops',
-                    'tests.dalolatnoma',
+                    'tests.dalolatnoma.test_program.application.sifat_sertificate',
+                    'tests.dalolatnoma.result.certificate',
                     'organization',
                     'prepared',
                     'crops.name',
@@ -157,7 +158,12 @@ class DalolatnomaController extends Controller
     //update
     public function edit($id)
     {
-        $result = Dalolatnoma::find($id);
+        $result = Dalolatnoma::findOrFail($id);
+
+        if (!$result->isEditableBy(Auth::user())) {
+            return $this->certificateIssuedRedirect('/dalolatnoma/search');
+        }
+
         $test = TestPrograms::find($result->test_program_id);
         $certificate =  Sertificate::where('final_result_id', '=', $result->id)->first();
         $gin_balles = GinBalles::where('dalolatnoma_id', $id)->get();
@@ -176,6 +182,10 @@ class DalolatnomaController extends Controller
     public function update2($id, Request $request)
     {
         $dalolatnoma = Dalolatnoma::findOrFail($id);
+
+        if (!$dalolatnoma->isEditableBy(Auth::user())) {
+            return $this->certificateIssuedRedirect('/dalolatnoma/search');
+        }
 
         $dalolatnoma->number = $request->input('number');
 
@@ -196,6 +206,12 @@ class DalolatnomaController extends Controller
     // application update
     public function update($id, Request $request)
     {
+        $dalolatnoma = Dalolatnoma::findOrFail($id);
+
+        if (!$dalolatnoma->isEditableBy(Auth::user())) {
+            return $this->certificateIssuedRedirect('/dalolatnoma/search');
+        }
+
         $kod_toy = $request->input('kod_toy');
 
         $request->validate([
@@ -206,29 +222,35 @@ class DalolatnomaController extends Controller
         ]);
 
         $user = Auth::user();
-        $dalolatnoma = Dalolatnoma::findOrFail($id);
 
-        // Update Dalolatnoma fields if needed
-        $this->updateDalolatnoma($dalolatnoma, $request);
+        $codesChanged = DB::transaction(function () use ($dalolatnoma, $request, $kod_toy) {
+            $this->updateDalolatnoma($dalolatnoma, $request);
 
-        // Check if AktAmount needs to be updated
-        $aktAmount = AktAmount::where('dalolatnoma_id', $id)->sum('amount');
+            $oldBalles = $dalolatnoma->gin_balles()->orderBy('id')->get();
+            $this->updateGinBalles($dalolatnoma->id, $kod_toy);
+            $newBalles = $dalolatnoma->gin_balles()->orderBy('id')->get();
 
-        if ($aktAmount == 0) {
-            // Handle GinBalles update
-            $this->updateGinBalles($id, $kod_toy);
+            $ranges = fn($balles) => $balles
+                ->map(fn($b) => [(int) $b->from_number, (int) $b->to_number, (int) $b->from_toy, (int) $b->to_toy])
+                ->all();
 
-            // Delete existing AktAmount and insert new amounts
-            AktAmount::where('dalolatnoma_id', $id)->delete();
-            $amounts = $this->prepareAktAmount($id, $kod_toy, true);
+            if ($ranges($oldBalles) === $ranges($newBalles)) {
+                return false;
+            }
 
-            DB::transaction(function () use ($amounts) {
-                AktAmount::insert($amounts);
-            });
-        }
+            $this->syncAktAmount($dalolatnoma, $oldBalles, $newBalles);
+
+            return true;
+        });
 
         // Log the user activity
         $this->logActivity($dalolatnoma->id, $user->id);
+
+        // HVI results are matched to bales by shtrix kod, so the ones loaded for the old codes no longer apply
+        if ($codesChanged && $dalolatnoma->clamp_data()->exists()) {
+            return redirect('/dalolatnoma/search')
+                ->with('message', "Saqlandi. Shtrix kodlar o'zgardi, HVI ma'lumotlarini tekshirib, qayta yuklang");
+        }
 
         return redirect('/dalolatnoma/search')->with('message', 'Successfully Updated');
     }
@@ -282,8 +304,11 @@ class DalolatnomaController extends Controller
     }
     public function tara_edit($id)
     {
-        $userA = Auth::user();
-        $result = Dalolatnoma::find($id);
+        $result = Dalolatnoma::findOrFail($id);
+
+        if (!$result->isEditableBy(Auth::user())) {
+            return $this->certificateIssuedRedirect('/akt_amount/search');
+        }
 
         return view('dalolatnoma.tara_edit', compact('result'));
     }
@@ -293,12 +318,22 @@ class DalolatnomaController extends Controller
 
     public function tara_store($id, Request $request)
     {
-        $userA = Auth::user();
-        $result = Dalolatnoma::find($id);
+        $result = Dalolatnoma::findOrFail($id);
+
+        if (!$result->isEditableBy(Auth::user())) {
+            return $this->certificateIssuedRedirect('/akt_amount/search');
+        }
+
         $result->tara = $request->input('tara');
         $result->save();
 
         return redirect('/akt_amount/search')->with('message', 'Successfully Updated');
+    }
+
+    private function certificateIssuedRedirect(string $url)
+    {
+        return redirect($url)
+            ->with('message', "Sertifikat tasdiqlangan, dalolatnomani faqat admin o'zgartira oladi");
     }
 
     private function formatDate(string $date): string
@@ -323,27 +358,79 @@ class DalolatnomaController extends Controller
         return $balls;
     }
 
-    private function prepareAktAmount(int $dalolatnomaId, array $kod_toy, bool $updated = false): array
+    private function prepareAktAmount(int $dalolatnomaId, array $kod_toy): array
     {
         $amounts = [];
         foreach ($kod_toy as $toy) {
-            if ($updated) {
-                for ($j = $toy[1]; $j <= $toy[2]; $j++) {
-                    $amounts[] = [
-                        'dalolatnoma_id' => $dalolatnomaId,
-                        'shtrix_kod' => $j,
-                    ];
-                }
-            } else {
-                for ($j = $toy[0]; $j <= $toy[1]; $j++) {
-                    $amounts[] = [
-                        'dalolatnoma_id' => $dalolatnomaId,
-                        'shtrix_kod' => $j,
-                    ];
-                }
+            for ($j = $toy[0]; $j <= $toy[1]; $j++) {
+                $amounts[] = [
+                    'dalolatnoma_id' => $dalolatnomaId,
+                    'shtrix_kod' => $j,
+                ];
             }
         }
         return $amounts;
+    }
+
+    /**
+     * Rebuilds akt_amount for the new shtrix kod ranges, keeping the weights already entered.
+     * Same number of bales: weights move by position in toy order (toys may be renumbered too).
+     * Different number: weights follow the toy number; weights of removed toys are dropped.
+     */
+    private function syncAktAmount(Dalolatnoma $dalolatnoma, $oldBalles, $newBalles): void
+    {
+        $rowsByCode = $dalolatnoma->akt_amount()->orderBy('id')->get()->groupBy('shtrix_kod');
+
+        $oldBales = $this->balesInToyOrder($oldBalles);
+        $newBales = $this->balesInToyOrder($newBalles);
+        $sameCount = count($oldBales) === count($newBales);
+
+        $rows = [];
+        foreach ($oldBales as $position => $bale) {
+            $row = optional($rowsByCode->get($bale['shtrix_kod']))->shift();
+            if ($row) {
+                $rows[$sameCount ? $position : $bale['toy']][] = $row;
+            }
+        }
+
+        $amounts = [];
+        foreach ($newBales as $position => $bale) {
+            $key = $sameCount ? $position : $bale['toy'];
+            $row = empty($rows[$key]) ? null : array_shift($rows[$key]);
+
+            $amounts[] = [
+                'id' => optional($row)->id,
+                'dalolatnoma_id' => $dalolatnoma->id,
+                'shtrix_kod' => $bale['shtrix_kod'],
+                'amount' => optional($row)->amount,
+            ];
+        }
+
+        $dalolatnoma->akt_amount()->delete();
+        // Rows that keep their id go first, so generated ids can't collide with them
+        foreach (collect($amounts)->partition(fn($amount) => $amount['id'] !== null) as $group) {
+            foreach ($group->chunk(1000) as $chunk) {
+                AktAmount::insert($chunk->values()->all());
+            }
+        }
+    }
+
+    // Every bale of the ranges as [toy, shtrix_kod], sorted by toy number
+    private function balesInToyOrder($balles): array
+    {
+        $bales = [];
+        foreach ($balles as $ball) {
+            for ($code = $ball->from_number; $code <= $ball->to_number; $code++) {
+                $bales[] = [
+                    'toy' => $ball->from_toy + ($code - $ball->from_number),
+                    'shtrix_kod' => $code,
+                ];
+            }
+        }
+        // usort is stable, so equal toy numbers stay in range order
+        usort($bales, fn($a, $b) => $a['toy'] <=> $b['toy']);
+
+        return $bales;
     }
 
     private function updateDalolatnoma(Dalolatnoma $dalolatnoma, Request $request)

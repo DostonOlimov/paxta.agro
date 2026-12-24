@@ -88,6 +88,22 @@ class Dalolatnoma  extends Model
     }
 
     /**
+     * Whether a certificate has been issued: sifat_sertificates belong to the application,
+     * the older sertificates to a final result.
+     */
+    public function hasCertificate(): bool
+    {
+        return optional(optional($this->test_program)->application)->sifat_sertificate !== null
+            || $this->result->contains(fn($result) => $result->certificate !== null);
+    }
+
+    // Once a certificate is issued only an admin may change the dalolatnoma
+    public function isEditableBy(User $user): bool
+    {
+        return $user->isAdmin() || !$this->hasCertificate();
+    }
+
+    /**
      * Get aggregated clamp data.
      */
     public function averageClampData(): ?object

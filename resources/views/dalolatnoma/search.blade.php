@@ -130,7 +130,7 @@
                                             <?php $appid=Auth::User()->id; ?>
                                                 @if($result = optional($app->tests)->dalolatnoma)
                                                     <a href="{!! url('/dalolatnoma/view/'. $result->id) !!}"><button type="button" class="btn btn-round btn-info">{{ trans('app.View')}}</button></a>
-                                                    <a href="{!! url('/dalolatnoma/edit/'. $result->id) !!}"><button type="button" class="btn btn-round btn-warning">{{ trans('app.Edit')}}</button></a>
+                                                    @if($result->isEditableBy(auth()->user())) <a href="{!! url('/dalolatnoma/edit/'. $result->id) !!}"><button type="button" class="btn btn-round btn-warning">{{ trans('app.Edit')}}</button></a> @endif
                                                 @else
                                                     <a href="{!! url('/dalolatnoma/add/'. optional($app->tests)->id) !!}"><button type="button" class="btn btn-round btn-success">&nbsp;Dalolatnoma kiritish &nbsp;</button></a>
                                                 @endif
