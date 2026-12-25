@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Filters\V1\DalolatnomaFilter;
-use App\Jobs\ProcessFile;
+use App\Jobs\ProcessHviFile;
 use App\Models\Application;
 use App\Models\Decision;
 use App\Models\Dalolatnoma;
@@ -68,15 +68,16 @@ class HumidityResultController extends Controller
         $this->authorize('create', Application::class);
         $gin_balles = GinBalles::where('dalolatnoma_id',$request->input('dalolatnoma_id'))->get();
 
-        foreach ($gin_balles as $balles) {
+        if ($gin_balles->isNotEmpty()) {
             $state = Region::find($user->state_id);
-            $gin_id = 1000 * $state->clamp_id + $balles->dalolatnoma->test_program->application->prepared->kod;
-            ProcessFile::dispatch([
-                'path' => $state->hvi_file->path,
-                'balles' => $balles,
-                'count' => 100,
-                'gin_id' => $gin_id,
-            ]);
+            $ranges = [];
+
+            foreach ($gin_balles as $balles) {
+                $gin_id = 1000 * $state->clamp_id + $balles->dalolatnoma->test_program->application->prepared->kod;
+                $ranges[] = [$balles->dalolatnoma_id, $gin_id, $balles->from_number, $balles->to_number];
+            }
+
+            ProcessHviFile::dispatch($state->hvi_file->path, $ranges);
         }
 
         $data = $request->only([

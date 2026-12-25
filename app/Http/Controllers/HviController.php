@@ -13,12 +13,13 @@ use Carbon\Carbon;
 use App\Models\GinBalles;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use App\Models\HviFiles;
 use App\Models\Region;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use App\Models\DefaultModels\MyTableReader;
-use App\Jobs\ProcessFile;
+use App\Jobs\ProcessHviFile;
 use App\Models\User;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use XBase\TableReader;
@@ -192,7 +193,6 @@ class HviController extends Controller
     private function getGinBalles($state_id)
     {
         return GinBalles::with('dalolatnoma.test_program.application.prepared')
-            ->with('dalolatnoma.clamp_data')
             ->whereHas('dalolatnoma.test_program.application.prepared', function ($query) use ($state_id) {
                 $query->where('state_id', '=', $state_id);
             })
@@ -204,96 +204,25 @@ class HviController extends Controller
 
     private function storeFile($file, $state_id)
     {
-        return $file->storeAs('uploads/' . $state_id, $file->getClientOriginalName());
+        //unique name, so a new upload does not replace the file of a job that is still waiting
+        $name = now()->format('Ymd_His') . '_' . Str::random(6) . '_' . $file->getClientOriginalName();
+
+        return $file->storeAs('uploads/' . $state_id, $name);
     }
 
     private function processGinBalles($gin_balles, $filePath, $count, $state_id)
     {
+        $state = Region::find($state_id);
+        $ranges = [];
+
         foreach ($gin_balles as $balles) {
-            $state = Region::find($state_id);
             $gin_id = 1000 * $state->clamp_id + $balles->dalolatnoma->test_program->application->prepared->kod;
+            $ranges[] = [$balles->dalolatnoma_id, $gin_id, $balles->from_number, $balles->to_number];
+        }
 
-//
-//            $file = storage_path('app/' . $filePath);
-//            $table = new TableReader($file);
-//
-//            $clampedData = ClampData::whereIn('gin_bale', range($balles->from_number, $balles->to_number))
-//                ->where('gin_id', $gin_id)
-//                ->where('dalolatnoma_id', $balles->dalolatnoma_id)
-//                ->pluck('gin_bale')
-//                ->toArray();
-//
-//            $myData = [];
-//
-//
-//
-//            while($record = $table->nextRecord()){
-//
-//                if ($record->gin_id == $gin_id and $record->gin_bale >= $balles->from_number and $record->gin_bale <= $balles->to_number) {
-//
-//                    if (!in_array($record->gin_bale, $clampedData) and $record->mic) {
-//
-//                        if($record->gin_bale){
-//                            $myData[] = [
-//                                'dalolatnoma_id' => $balles->dalolatnoma_id,
-//                                'gin_id' => $record->gin_id,
-//                                'gin_bale' => $record->gin_bale,
-//                                'lot_number' => $record->lot_num,
-//                                'weight' => $record->weight,
-//                                'selection' => $record->selection,
-//                                'date_recvd' => $record->date_recvd,
-//                                'time_recvd' => $record->time_recvd,
-//                                'date_hvid' => $record->date_hvid,
-//                                'time_hvid' => $record->time_hvid,
-//                                'date_class' => $record->date_class,
-//                                'time_class' => $record->time_class,
-//                                'classer_id' => $record->classer_id,
-//                                'qual_ctrl' => $record->qual_ctrl,
-//                                'cutout' => $record->cutout,
-//                                'reclass' => $record->reclass,
-//                                'times_hvid' => $record->times_hvid,
-//                                'attempts' => $record->attempts,
-//                                'status' => $record->status,
-//                                'correction' => $record->correction,
-//                                'croptype' => $record->croptype,
-//                                'firstgrade' => $record->firstgrade,
-//                                'grade' => $record->grade,
-//                                'sort' => $record->sort,
-//                                'class' => $record->class,
-//                                'staple' => $record->staple,
-//                                'mic' => $record->mic,
-//                                'leaf' => $record->leaf,
-//                                'ext_matter' => $record->ext_matter,
-//                                'remarks' => $record->remarks,
-//                                'strength' => $record->strength,
-//                                'color_gr' => $record->color_gr,
-//                                'color_rd' => $record->color_rd,
-//                                'color_b' => $record->color_b,
-//                                'trash' => $record->trash,
-//                                'uniform' => $record->uniform,
-//                                'fiblength' => $record->fiblength,
-//                                'elongation' => $record->elongation,
-//                                'sfi' => $record->sfi,
-//                                'temperatur' => $record->temperatur,
-//                                'humidity' => $record->humidity,
-//                                'hvi_num' => $record->hvi_num,
-//                            ];
-//                        }
-//                    }
-//                }
-//            }
-//            dd($myData);
-//            if (!empty( $myData )) {
-//                // Perform bulk insertion
-//                ClampData::insert($myData );
-//            }
-//            dd($myData);
-
-            ProcessFile::dispatch([
-                'path' => $filePath,
-                'balles' => $balles,
-                'gin_id' => $gin_id,
-            ]);
+        //one job per file: the file is read once for all dalolatnomas
+        if ($ranges) {
+            ProcessHviFile::dispatch($filePath, $ranges);
         }
     }
     private function processGinBallesForLClass($gin_balles, $filePath, $state_id)
